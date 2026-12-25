@@ -452,6 +452,30 @@ body::before{content:'';position:fixed;left:0;right:0;top:var(--barT,0px);height
 .lobby .card.made .codebox #joinCode{padding-right:90px}
 
 .tools button.pill.dup{border:2px solid #A08BE0!important;background:linear-gradient(180deg,#F1ECFF 0%,#DCD2FB 48%,#CFC2F7 52%,#ECE6FF 100%)!important}
+/* hand mode */
+.handBtn{position:absolute;right:12px;top:12px;z-index:6;font:14px Tiny5,monospace;letter-spacing:.06em;color:#3b3f8f;padding:8px 14px;border-radius:999px;border:2px solid #fff;
+ background:linear-gradient(#fff 0%,#e6e8ff 55%,#c9cdfb 100%);box-shadow:0 2px 0 #9aa0e6,inset 0 1px 0 #fff;cursor:pointer;white-space:nowrap}
+.handBtn.on{background:linear-gradient(#fff 0%,#ffe0ef 55%,#ffb8d7 100%);box-shadow:0 2px 0 #e58ab3,inset 0 1px 0 #fff;color:#a2346a}
+.stage:not(.room):not(.fin) .handBtn{display:block}.stage.room .handBtn,.stage.fin .handBtn{display:none}
+.handLay{position:absolute;inset:0;z-index:0;pointer-events:none;display:none;overflow:hidden;border-radius:inherit}
+.handOn .handLay{display:block}
+#gl canvas{position:relative;z-index:1}
+.handLay video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);opacity:.92}
+.hfl{position:absolute;inset:0;z-index:3}
+.handOn .hfl,.handOn .hcur,.handOn .hchip,.handOn .hflash{z-index:3}
+.handLay .hfl,.handLay .hcur,.handLay .hchip,.handLay .hflash{position:absolute}
+.hfo{position:absolute;width:82px;height:82px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#ffffffee,#ffffff88 60%,#fff0 72%);
+ animation:hbob 3.2s ease-in-out infinite;transition:transform .15s}
+.hfo img{width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 4px 6px #0003)}
+.hfo.hov{transform:scale(1.18)}.hfo.took{opacity:.35}
+@keyframes hbob{0%,100%{translate:0 -7px;rotate:-6deg}50%{translate:0 7px;rotate:6deg}}
+.hcur{left:-14px;top:-14px;width:28px;height:28px;border-radius:50%;border:3px solid #fff;background:#ff9cc8aa;box-shadow:0 0 0 2px #e66fa5,0 0 12px #fff;display:none;transition:width .1s,height .1s}
+.hcur.pin{background:#ff5fa2;transform-origin:center;box-shadow:0 0 0 2px #fff,0 0 18px #ff5fa2}
+.hcur.palm{background:#9fd8ffcc;box-shadow:0 0 0 2px #5aa9e6,0 0 12px #fff}
+.hchip{left:50%;bottom:12px;translate:-50% 0;max-width:90%;text-align:center;font:13px Tiny5,monospace;color:#3b3f8f;background:#ffffffe6;border-radius:999px;padding:7px 14px;box-shadow:0 2px 0 #c9cdfb}
+.hchip:empty{display:none}
+.hflash{inset:0;background:#fff;opacity:0}.hflash.go{animation:hfl .5s ease-out}
+@keyframes hfl{0%{opacity:.95}100%{opacity:0}}
 </style>
 
 <div class="fit"><div class="stage room" id="stage">
@@ -1177,6 +1201,80 @@ $('#arDl').onclick=async()=>{if(!window.__arGlb)return;const name=(($('#treeName
   if(dl){try{await dl.save({filename:name,data:new Blob([window.__arGlb],{type:'model/gltf-binary'})});$('#armsg').textContent='3D file saved. Open it on your phone to place it in AR.';return}catch(e){}}
   if(browserSave(new Blob([window.__arGlb],{type:'model/gltf-binary'}),name)){$('#armsg').textContent='3D file saved. Open it on your phone to place it in AR.';return}
   $('#armsg').textContent='This browser cannot download here.'};
+
+/* ---- Hand mode: webcam + MediaPipe Hands. Pinch = grab, open palm = spin, peace sign = photo ---- */
+{
+const HV='0.4.1675469240',HURL=`https://cdn.jsdelivr.net/npm/@mediapipe/hands@${HV}/`;
+const hb=document.createElement('button');hb.className='handBtn';hb.type='button';hb.textContent='✋ HAND';glBox.appendChild(hb);
+const lay=document.createElement('div');lay.className='handLay';lay.innerHTML='<video playsinline muted></video><div class="hfl"></div><div class="hcur"></div><div class="hchip"></div><div class="hflash"></div>';
+glBox.insertBefore(lay,R.domElement);
+const vid=lay.querySelector('video'),fl=lay.querySelector('.hfl'),cur=lay.querySelector('.hcur'),chip=lay.querySelector('.hchip'),flash=lay.querySelector('.hflash');
+let on=false,stream=null,hands=null,busy=false,raf=0,lastSeen=0;
+let cx=0,cy=0,sm=false,pinch=false,pinchT=0,grab=null,palmX=null,peaceT=0,shotLock=0,floats=[];
+const PID=9001,say=t=>{chip.textContent=t};
+const HELP='Pinch = grab · Open palm = spin · ✌️ hold = photo';
+function buildFloats(){fl.innerHTML='';floats=[];
+ const ks=[...document.querySelectorAll('#grid button[data-k]')].map(b=>b.dataset.k).slice(0,12);
+ ks.forEach((k,i)=>{const d=document.createElement('div');d.className='hfo';d.dataset.k=k;const side=i%2,row=i>>1;
+  d.style.left=(side?'calc(100% - 96px)':'14px');d.style.top=(56+row*92)+'px';d.style.animationDelay=(-i*.37)+'s';
+  d.innerHTML=`<img src="orn/${k}.webp" alt="">`;fl.appendChild(d);floats.push(d)})}
+function toClient(nx,ny){const r=glBox.getBoundingClientRect(),W=glBox.offsetWidth,H=glBox.offsetHeight,
+  vw=vid.videoWidth||640,vh=vid.videoHeight||480,s=Math.max(W/vw,H/vh),dw=vw*s,dh=vh*s,ox=(dw-W)/2,oy=(dh-H)/2,
+  bx=(1-nx)*dw-ox,by=ny*dh-oy,k=r.width/W;return [r.left+bx*k,r.top+by*k,bx,by]}
+const ev=(t,x,y)=>new PointerEvent(t,{clientX:x,clientY:y,pointerId:PID,pointerType:'touch',isPrimary:true,bubbles:true,cancelable:true,button:0,buttons:t==='pointerup'?0:1});
+const D=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const ext=(L,t,p)=>D(L[t],L[0])>D(L[p],L[0])*1.12;
+function overFloat(x,y){return floats.find(f=>{const r=f.getBoundingClientRect();return x>r.left-30&&x<r.right+30&&y>r.top-30&&y<r.bottom+30})}
+function release(x,y){if(!grab)return;dispatchEvent(ev('pointerup',x,y));grab=null}
+function feed(L){ /* L: 21 landmarks, normalised to the camera frame */
+ const now=performance.now();
+ if(!L){if(now-lastSeen>400){cur.style.display='none';if(grab)release(cx,cy);pinch=false;palmX=null;peaceT=0;if(on)say('Show your hand to the camera')}return}
+ lastSeen=now;const hs=Math.max(.05,D(L[0],L[9])),pd=D(L[4],L[8])/hs;
+ const px=(L[4].x+L[8].x)/2,py=(L[4].y+L[8].y)/2,[x,y,bx,by]=toClient(px,py);
+ if(!sm){cx=x;cy=y;sm=true}else{cx+=(x-cx)*.55;cy+=(y-cy)*.55}
+ const k=glBox.getBoundingClientRect().width/glBox.offsetWidth;cur.style.display='block';
+ cur.style.transform=`translate(${(cx-glBox.getBoundingClientRect().left)/k}px,${(cy-glBox.getBoundingClientRect().top)/k}px)`;
+ const iE=ext(L,8,6),mE=ext(L,12,10),rE=ext(L,16,14),pE=ext(L,20,18);
+ const wasP=pinch;pinch=wasP?pd<.65:pd<.45;cur.style.scale=String(Math.max(.55,Math.min(1.4,pd*1.6)));
+ const palm=!pinch&&iE&&mE&&rE&&pE&&D(L[4],L[5])/hs>.45,peace=!pinch&&iE&&mE&&!rE&&!pE;
+ cur.classList.toggle('pin',pinch);cur.classList.toggle('palm',palm);
+ floats.forEach(f=>f.classList.toggle('hov',!grab&&f===overFloat(cx,cy)));
+ if(pinch&&!wasP)pinchT=now;
+ if(pinch&&!grab){const f=overFloat(cx,cy);
+  if(f){startNew({clientX:cx,clientY:cy,preventDefault(){}},f.dataset.k);grab='new';f.classList.add('took');setTimeout(()=>f.classList.remove('took'),500);say('Move it onto the tree, then open your fingers')}
+  else if(now-pinchT>350){const t=document.elementFromPoint(cx,cy);if(t&&glBox.contains(t)){R.domElement.dispatchEvent(ev('pointerdown',cx,cy));grab='canvas';say('Holding…')}}}
+ else if(pinch&&grab){const f=grab==='canvas'&&mode==='spin'&&overFloat(cx,cy);
+  if(f){release(cx,cy);startNew({clientX:cx,clientY:cy,preventDefault(){}},f.dataset.k);grab='new';f.classList.add('took');setTimeout(()=>f.classList.remove('took'),500);say('Move it onto the tree, then open your fingers')}
+  else dispatchEvent(ev('pointermove',cx,cy))}
+ else if(!pinch&&wasP){release(cx,cy);say(HELP)}
+ if(palm&&!grab&&!mode){const hx=L[9].x;if(palmX!=null){const d=(palmX-hx)*5;spinG.rotation.y+=d;vel=d*.9}palmX=hx;say('Spinning… ✋')}else palmX=null;
+ if(peace&&!grab&&now>shotLock){if(!peaceT)peaceT=now;const left=Math.ceil((1200-(now-peaceT))/400);say(left>0?`Photo in ${left}…`:'');if(now-peaceT>1200){peaceT=0;shotLock=now+2500;takePhoto()}}else if(!peace)peaceT=0;
+}
+function takePhoto(){render3();const W=glBox.offsetWidth,H=glBox.offsetHeight,c=document.createElement('canvas');c.width=W*2;c.height=H*2;const g=c.getContext('2d');
+ const vw=vid.videoWidth,vh=vid.videoHeight,s=Math.max(c.width/vw,c.height/vh);g.save();g.translate(c.width,0);g.scale(-1,1);g.drawImage(vid,(c.width-vw*s)/2,(c.height-vh*s)/2,vw*s,vh*s);g.restore();
+ g.drawImage(R.domElement,0,0,c.width,c.height);
+ flash.classList.remove('go');void flash.offsetWidth;flash.classList.add('go');
+ c.toBlob(b=>{if(b&&!browserSave(b,'tree-with-me.png'))say('Photo taken (download blocked here)');else say('📸 Saved!')},'image/png')}
+async function loadHands(){if(window.Hands)return;await new Promise((ok,no)=>{const s=document.createElement('script');s.src=HURL+'hands.js';s.crossOrigin='anonymous';s.onload=ok;s.onerror=()=>no(new Error('hands'));document.head.appendChild(s)})}
+async function start(){if(on)return;on=true;hb.classList.add('on');stg.classList.add('handOn');buildFloats();say('Starting camera…');
+ try{stream=await navigator.mediaDevices.getUserMedia({video:{width:640,height:480,facingMode:'user'},audio:false})}
+ catch(e){say('Camera is blocked here. Open the site link (Vercel / Netlify) and allow the camera.');return}
+ vid.srcObject=stream;await vid.play().catch(()=>{});say('Loading hand tracking…');
+ try{await loadHands();hands=new Hands({locateFile:f=>HURL+f});hands.setOptions({maxNumHands:1,modelComplexity:0,minDetectionConfidence:.6,minTrackingConfidence:.5});
+  }
+ catch(e){say('Could not load hand tracking. Check the internet connection.');return}
+ say(HELP);
+ let got=0,sent=0,err='';hands.onResults(r=>{got++;feed(r.multiHandLandmarks&&r.multiHandLandmarks[0])});
+ const t0=performance.now(),watch=setInterval(()=>{if(!on){clearInterval(watch);return}if(got){clearInterval(watch);return}
+  if(performance.now()-t0>8000){clearInterval(watch);say('Hand tracking cannot run here'+(err?' ('+err+')':'')+'. Try the Vercel / Netlify link.')}},500);
+ const tick=async()=>{if(!on)return;raf=requestAnimationFrame(tick);if(busy||vid.readyState<2)return;busy=true;sent++;try{await hands.send({image:vid})}catch(e){err=String(e&&e.message||e).slice(0,60)}busy=false};tick()}
+function stop(){if(!on)return;on=false;release(cx,cy);cancelAnimationFrame(raf);if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;vid.srcObject=null;
+ hb.classList.remove('on');stg.classList.remove('handOn');cur.style.display='none';fl.innerHTML='';floats=[];say('')}
+hb.addEventListener('pointerdown',e=>e.stopPropagation());
+hb.onclick=e=>{e.stopPropagation();on?stop():start()};
+setInterval(()=>{if(on&&(stg.classList.contains('room')||stg.classList.contains('fin')))stop()},400);
+window.__hand={toClient,feed,start,stop,buildFloats,get grab(){return grab},get c(){return [cx,cy,sm]},get n(){return items.length},get rot(){return spinG.rotation.y},set on(v){on=v;if(v){stg.classList.add('handOn');buildFloats()}}};
+}
 
 buildTree();
 }
